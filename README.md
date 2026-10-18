@@ -4,6 +4,55 @@ A Claude Code plugin that makes learnings travel: short, general lessons from ea
 performance pitfall, an untested edge case class) are filed once and recalled in any project where a prompt matches,
 on any of your machines. Plus an opt-in **done gate** that runs a repo's own checks before a turn may end.
 
+## Getting started (5 minutes)
+
+**1. Install the plugin** (needs `jq` and `git`; tasqx is optional but recommended):
+
+```sh
+claude plugin marketplace add dimitritholen/claude-lessons
+claude plugin install lessons@dimitri-lessons
+mkdir -p ~/.local/bin && ln -s ~/.claude/plugins/marketplaces/dimitri-lessons/bin/lessons ~/.local/bin/lessons
+```
+
+The last line puts the `lessons` CLI on your PATH (make sure `~/.local/bin` is on it). Restart Claude Code so the
+hooks load.
+
+**2. File your first lesson:**
+
+```sh
+lessons add "Node CLI crashes with EPIPE when output is piped to head" \
+  "Handle EPIPE on process.stdout: exit 0 quietly when the reader closes early" \
+  --why "a pipe closing early is normal use" --tags node,cli --source my-project
+```
+
+It lands in `~/.lessons/` as a Markdown file, and in tasqx memory when tasqx is installed.
+
+**3. See it come back.** Start Claude Code in any project and ask something related, for example *"my script prints
+a stack trace when I pipe it into head, fix it"*. The lesson arrives with the prompt as context. Check what would
+match by hand with `lessons search "<your words>"`.
+
+**4. Let Claude add lessons.** You don't have to file them yourself: the bundled skill tells Claude to add one when a
+review or test finds a trap that would recur elsewhere, or when you correct how it works. You can also just say
+*"remember this as a lesson"*. `lessons list` shows everything, most frequent first.
+
+**5. Optional: turn on the done gate in a repo.**
+
+```sh
+cd your-repo && lessons gate init     # writes .claude/lessons-gate with your test command
+```
+
+From then on Claude can't end a turn with failing checks there (it gets sent back at most three times per change).
+Open `.claude/lessons-gate` to enable the suggested lint, mutation and large-input checks.
+
+**6. Optional: use the same lessons on another machine.**
+
+```sh
+git -C ~/.lessons remote add origin git@github.com:<you>/lessons.git   # a PRIVATE repo, once per machine
+lessons sync                                                            # commit, pull, push, reindex
+```
+
+Or move a bundle: `lessons export lessons.tgz` here, `lessons import lessons.tgz` there.
+
 ## How it works
 
 - **A lesson is one Markdown file** in `~/.lessons` (or `$LESSONS_DIR`): a `# title`, the rule in one line, an
@@ -15,25 +64,20 @@ on any of your machines. Plus an opt-in **done gate** that runs a repo's own che
   none match, so context does not grow with the number of lessons you keep.
 - **A lesson seen again** bumps its hit count instead of filing a copy; frequent lessons rank first in `lessons list`.
 
-## Install
+## Commands
 
-```sh
-claude plugin marketplace add dimitritholen/claude-lessons
-claude plugin install lessons@dimitri-lessons
-ln -s ~/.claude/plugins/marketplaces/dimitri-lessons/bin/lessons ~/.local/bin/lessons   # optional: the CLI on your PATH
-```
+| Command | What it does |
+|---|---|
+| `lessons add "<title>" "<rule>" [--why ..] [--tags a,b] [--source ..]` | file a lesson, or count one more hit for an existing one |
+| `lessons search "<words>" [--limit N]` | the best matches (3 by default) |
+| `lessons list` / `lessons show <slug>` | all lessons by hits / one in full |
+| `lessons export [file.tgz]` / `lessons import <file.tgz\|folder>` | move lessons between machines |
+| `lessons sync` | commit, pull and push `~/.lessons`, then reindex |
+| `lessons reindex` | rebuild the tasqx index from the files |
+| `lessons gate init` / `lessons gate` | set up / run this repo's done gate |
 
-Needs `jq` and `git`. tasqx is optional.
-
-## Use
-
-```sh
-lessons add "Node CLI crashes with EPIPE when output is piped to head" \
-  "Handle EPIPE on process.stdout: exit 0 quietly when the reader closes early" \
-  --why "a pipe closing early is normal use" --tags node,cli --source swarm/linkq
-lessons search "my tool prints a stack trace when piped into head"
-lessons list                     # all lessons, most hits first
-```
+Settings: `LESSONS_DIR` (default `~/.lessons`), `LESSONS_TASQX=none` (force the file fallback), `LESSONS_RECALL_MIN`
+(how close a match the prompt hook needs, 0-1, default 0.45).
 
 Claude records lessons itself when the bundled `lessons` skill applies: after a review or test finds a trap that would
 recur elsewhere, or when you correct how it works. Write titles in the words a later search would use: they decide
