@@ -104,6 +104,15 @@ test('the done gate is opt-in, runs only on a changed tree, blocks with the outp
   git('add', '.'); git('commit', '-qm', 'c'); assert.equal(stop(), '', 'a clean tree is never checked');
 });
 
+test('install links the CLI into a folder and says when that folder is not on PATH', () => {
+  const to = path.join(tmp(), 'bin');
+  const r = run(['install', to], { PATH: '/usr/bin:/bin' });
+  assert.equal(r.status, 0, r.stderr); assert.equal(fs.realpathSync(path.join(to, 'lessons')), fs.realpathSync(path.join(root, 'bin/lessons')));
+  assert.match(r.stdout, /is not on your PATH yet: add {2}export PATH=/);
+  assert.doesNotMatch(run(['install', to], { PATH: to + ':/usr/bin:/bin' }).stdout, /not on your PATH/, 'again, already on PATH: no hint');
+  assert.equal(spawnSync(path.join(to, 'lessons'), ['list'], { encoding: 'utf8', env: Object.assign({}, process.env, { LESSONS_DIR: path.join(tmp(), 'x') }) }).status, 0, 'the link runs');
+});
+
 test('gate init writes a starter file with the stack test command, and never overwrites one', () => {
   const repo = tmp(); execFileSync('git', ['init', '-q', repo]); fs.writeFileSync(path.join(repo, 'package.json'), '{}');
   const init = () => spawnSync(path.join(root, 'bin/lessons'), ['gate', 'init'], { cwd: repo, encoding: 'utf8' });

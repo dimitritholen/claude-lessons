@@ -11,10 +11,11 @@ on any of your machines. Plus an opt-in **done gate** that runs a repo's own che
 ```sh
 claude plugin marketplace add dimitritholen/claude-lessons
 claude plugin install lessons@dimitri-lessons
-mkdir -p ~/.local/bin && ln -s ~/.claude/plugins/marketplaces/dimitri-lessons/bin/lessons ~/.local/bin/lessons
+~/.claude/plugins/marketplaces/dimitri-lessons/bin/lessons install
 ```
 
-The last line puts the `lessons` CLI on your PATH (make sure `~/.local/bin` is on it). Restart Claude Code so the
+The last line puts the `lessons` CLI on your PATH: a link in `~/.local/bin` (or `lessons install <folder>`), and it
+tells you the line to add to your shell profile if that folder is not on your PATH yet. Restart Claude Code so the
 hooks load.
 
 **2. File your first lesson:**
@@ -75,6 +76,7 @@ Or move a bundle: `lessons export lessons.tgz` here, `lessons import lessons.tgz
 | `lessons sync` | commit, pull and push `~/.lessons`, then reindex |
 | `lessons reindex` | rebuild the tasqx index from the files |
 | `lessons gate init` / `lessons gate` | set up / run this repo's done gate |
+| `lessons install [folder]` | put the CLI on your PATH (`~/.local/bin` by default) |
 
 Settings: `LESSONS_DIR` (default `~/.lessons`), `LESSONS_TASQX=none` (force the file fallback), `LESSONS_RECALL_MIN`
 (how close a match the prompt hook needs, 0-1, default 0.45).

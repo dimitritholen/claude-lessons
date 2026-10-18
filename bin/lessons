@@ -12,6 +12,7 @@ usage: lessons add "<title>" "<rule>" [--why "<text>"] [--tags a,b] [--source <w
        lessons list | show <slug> | reindex
        lessons export [<file.tgz>] | import <file.tgz|folder> | sync
        lessons gate [init]                      (run or set up this repo's done gate)
+       lessons install [<folder>]               (put the CLI on your PATH; ~/.local/bin by default)
 EOF
 exit 2; }
 init_dir() { [ -d "$dir/.git" ] || { mkdir -p "$dir"; git -C "$dir" init -q -b main 2>/dev/null || git -C "$dir" init -q; }; }
@@ -98,6 +99,11 @@ case $cmd in
       git -C "$dir" push -q -u "$r" HEAD
     else echo "lessons: no git remote in $dir: add one (git -C $dir remote add origin <url>) to sync between machines" >&2; fi
     index; echo "lessons: synced $(ls "$dir"/*.md 2>/dev/null | wc -l | tr -d ' ') lessons" ;;
+  install)
+    # Put this CLI on your PATH: a symlink in ~/.local/bin (or the folder you name), so `lessons` works in any shell.
+    to=${1:-$HOME/.local/bin}; self=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
+    mkdir -p "$to" && ln -sf "$self" "$to/lessons" && echo "lessons: linked $to/lessons -> $self"
+    case ":$PATH:" in (*":$to:"*) ;; (*) echo "lessons: $to is not on your PATH yet: add  export PATH=\"$to:\$PATH\"  to ~/.zshrc (or ~/.bashrc), then open a new shell" ;; esac ;;
   gate) exec "$(dirname "$0")/../hooks/gate.sh" "$@" ;;
   *) usage ;;
 esac
