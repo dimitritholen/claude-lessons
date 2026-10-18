@@ -1,0 +1,96 @@
+#!/bin/sh
+# lessons: short, general learnings from earlier work, kept as Markdown files in $LESSONS_DIR (default ~/.lessons, a git
+# folder you can sync anywhere) and indexed in tasqx memory for search by meaning. Without tasqx, a keyword search over
+# the files takes over. One file per lesson: a `# title`, the rule in one line, an optional why, then tags/hits/seen.
+set -e
+dir=${LESSONS_DIR:-$HOME/.lessons}
+tq=${LESSONS_TASQX:-tasqx}                      # LESSONS_TASQX=none forces the file fallback
+has_tq() { [ "$tq" != none ] && command -v "$tq" >/dev/null 2>&1; }
+usage() { cat >&2 <<'EOF'
+usage: lessons add "<title>" "<rule>" [--why "<text>"] [--tags a,b] [--source <where>]
+       lessons search "<text>" [--limit N]      (3 by default; --min S, similarity 0-1, with tasqx)
+       lessons list | show <slug> | reindex
+       lessons export [<file.tgz>] | import <file.tgz|folder> | sync
+       lessons gate [init]                      (run or set up this repo's done gate)
+EOF
+exit 2; }
+init_dir() { [ -d "$dir/.git" ] || { mkdir -p "$dir"; git -C "$dir" init -q -b main 2>/dev/null || git -C "$dir" init -q; }; }
+slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//' | cut -c1-60 | sed 's/-*$//'; }
+# Index the folder in tasqx. Run from inside it, so every file's key is <folder name>/<file> on any machine.
+index() { ! has_tq || ! ls "$dir"/*.md >/dev/null 2>&1 || (cd "$dir" && "$tq" memory import . >/dev/null 2>&1) || echo "lessons: tasqx import failed; the files are saved" >&2; }
+field() { sed -n "s/^$2: *//p" "$1" | head -1; }
+rule() { awk 'NR > 1 && NF { print; exit }' "$1"; }
+
+cmd=${1:-}; [ $# -eq 0 ] || shift
+case $cmd in
+  add)
+    [ $# -ge 2 ] || usage
+    title=$1 text=$2 why='' tags='' src=''; shift 2
+    while [ $# -gt 0 ]; do case $1 in
+      --why) why=$2; shift 2 ;; --tags) tags=$2; shift 2 ;; --source) src=$2; shift 2 ;; *) usage ;; esac; done
+    s=$(slug "$title"); [ -n "$s" ] || usage
+    init_dir; f=$dir/$s.md; today=$(date +%Y-%m-%d)
+    if [ -f "$f" ]; then
+      # Seen again: one more hit, never a second copy.
+      h=$(field "$f" hits); n=$(( ${h:-0} + 1 ))
+      sed "s/^hits: .*/hits: $n/" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+      [ -z "$src" ] || grep -qF " $src" "$f" || printf 'seen: %s %s\n' "$today" "$src" >> "$f"
+      echo "lessons: seen again ($n hits): $s"
+    else
+      { printf '# %s\n\n%s\n' "$title" "$text"
+        [ -z "$why" ] || printf '\n%s\n' "$why"
+        printf '\ntags: %s\nhits: 1\n' "$tags"
+        [ -z "$src" ] || printf 'seen: %s %s\n' "$today" "$src"; } > "$f"
+      echo "lessons: added $s"
+    fi
+    index ;;
+  search)
+    [ $# -ge 1 ] || usage
+    q=$(printf '%s' "$1" | tr '\n' ' ' | cut -c1-500); shift; lim=3 min=${LESSONS_MIN:-0.35}
+    while [ $# -gt 0 ]; do case $1 in --limit) lim=$2; shift 2 ;; --min) min=$2; shift 2 ;; *) usage ;; esac; done
+    [ -d "$dir" ] || exit 0
+    pre=$(basename "$dir")/
+    if has_tq; then
+      files=$("$tq" memory search "$q" --json --scope docs --limit 25 --min-similarity "$min" 2>/dev/null |
+        jq -r --arg p "$pre" '.hits[]? | .source // empty | select(startswith($p)) | ltrimstr($p)' 2>/dev/null | head -n "$lim") || files=''
+    else
+      # Keyword fallback: rank files by how many distinct query words (3+ letters) they contain; at least two must match.
+      files=$(printf '%s\n' "$q" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '\n' | awk 'length >= 3' | sort -u > "${TMPDIR:-/tmp}/lessons.q.$$"
+        for f in "$dir"/*.md; do [ -f "$f" ] || continue
+          c=$(tr '[:upper:]' '[:lower:]' < "$f" | tr -cs 'a-z0-9' '\n' | sort -u | comm -12 - "${TMPDIR:-/tmp}/lessons.q.$$" | wc -l | tr -d ' ')
+          [ "$c" -lt 2 ] || printf '%s %s\n' "$c" "$(basename "$f")"; done | sort -rn | head -n "$lim" | cut -d' ' -f2-
+        rm -f "${TMPDIR:-/tmp}/lessons.q.$$")
+    fi
+    for f in $files; do [ -f "$dir/$f" ] && printf -- '- %s: %s\n' "$(head -1 "$dir/$f" | sed 's/^# *//')" "$(rule "$dir/$f")"; done ;;
+  list)
+    [ -d "$dir" ] || exit 0
+    for f in "$dir"/*.md; do [ -f "$f" ] && printf '%s\t%s\t%s\n' "$(field "$f" hits)" "$(basename "$f" .md)" "$(head -1 "$f" | sed 's/^# *//')"; done | sort -t"$(printf '\t')" -k1,1rn ;;
+  show) [ -n "${1:-}" ] && cat "$dir/$1.md" ;;
+  reindex) index; echo "lessons: indexed $(ls "$dir"/*.md 2>/dev/null | wc -l | tr -d ' ') lessons" ;;
+  export)
+    out=${1:-lessons-$(date +%Y%m%d).tgz}
+    [ -d "$dir" ] || { echo "lessons: nothing to export ($dir does not exist)" >&2; exit 1; }
+    tar czf "$out" -C "$dir" $(cd "$dir" && ls *.md 2>/dev/null) && echo "lessons: exported $(tar tzf "$out" | wc -l | tr -d ' ') lessons to $out" ;;
+  import)
+    [ -n "${1:-}" ] && [ -e "$1" ] || usage
+    t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+    if [ -d "$1" ]; then cp "$1"/*.md "$t"/ 2>/dev/null || true; else tar xzf "$1" -C "$t"; fi
+    init_dir; new=0 kept=0
+    for f in "$t"/*.md; do [ -f "$f" ] || continue; d=$dir/$(basename "$f")
+      # A lesson both machines have: keep the one with more hits, and every place either has seen it.
+      if [ ! -f "$d" ]; then cp "$f" "$d"; new=$((new + 1))
+      else
+        hi=$(field "$f" hits) hm=$(field "$d" hits); cp "$d" "$t/.mine"
+        [ "${hi:-0}" -le "${hm:-0}" ] || cp "$f" "$d"
+        cat "$f" "$t/.mine" | grep '^seen: ' | while IFS= read -r l; do grep -qxF "$l" "$d" || echo "$l" >> "$d"; done
+        rm -f "$t/.mine"; kept=$((kept + 1)); fi
+    done
+    index; echo "lessons: imported $new new, merged $kept existing" ;;
+  sync)
+    init_dir; git -C "$dir" add -A
+    git -C "$dir" diff --cached --quiet || git -C "$dir" commit -q -m "lessons: $(date +%Y-%m-%d) sync"
+    if git -C "$dir" remote | grep -q .; then git -C "$dir" pull -q --rebase && git -C "$dir" push -q; else echo "lessons: no git remote in $dir: add one (git -C $dir remote add origin <url>) to sync between machines" >&2; fi
+    index; echo "lessons: synced $(ls "$dir"/*.md 2>/dev/null | wc -l | tr -d ' ') lessons" ;;
+  gate) exec "$(dirname "$0")/../hooks/gate.sh" "$@" ;;
+  *) usage ;;
+esac

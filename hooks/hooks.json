@@ -1,0 +1,8 @@
+{
+  "description": "Recall the lessons that match a prompt, say where the lessons CLI is, and run a repo's opt-in done gate before a turn ends",
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/session.sh\"", "timeout": 5 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/recall.sh\"", "timeout": 10 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh\"", "timeout": 900 }] }]
+  }
+}

@@ -1,0 +1,1 @@
+{"name":"claude-lessons","private":true,"scripts":{"test":"node --test test/"}}
