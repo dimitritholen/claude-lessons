@@ -65,6 +65,18 @@ test('export writes one bundle; import on another machine adds what is new and m
   assert.deepEqual(run(['list'], B).stdout.split('\n').filter(Boolean).map((l) => l.split('\t')[1]).sort(), ['only-on-a', 'only-on-b', 'shared-lesson']);
 });
 
+test('sync: two machines with lessons of their own share one private remote, no manual git needed', () => {
+  const t = tmp(), remote = path.join(t, 'remote.git'); execFileSync('git', ['init', '-q', '--bare', remote]);
+  const a = path.join(t, 'a/.lessons'), b = path.join(t, 'b/.lessons');
+  const A = { LESSONS_DIR: a, LESSONS_TASQX: 'none', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const B = Object.assign({}, A, { LESSONS_DIR: b });
+  run(['add', 'Lesson from A', 'rule A'], A); run(['add', 'Lesson from B', 'rule B'], B);
+  assert.match(run(['sync'], A).stderr, /no git remote/, 'says how to add one');
+  for (const d of [a, b]) execFileSync('git', ['-C', d, 'remote', 'add', 'origin', remote]);
+  for (const [env, n] of [[A, 1], [B, 2], [A, 2]]) { const r = run(['sync'], env); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, new RegExp(`synced ${n} lessons`)); }
+  for (const d of [a, b]) assert.deepEqual(fs.readdirSync(d).filter((x) => x.endsWith('.md')).sort(), ['lesson-from-a.md', 'lesson-from-b.md']);
+});
+
 test('the prompt hook adds at most 3 matching lessons, and nothing for a short prompt, a slash command or no match', () => {
   const dir = path.join(tmp(), '.lessons'), env = { LESSONS_DIR: dir, LESSONS_TASQX: 'none' };
   for (const i of [1, 2, 3, 4]) run(['add', `Stdout pipe lesson number ${i}`, `stdout pipe rule ${i}`], env);

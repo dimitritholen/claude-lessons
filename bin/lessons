@@ -89,7 +89,14 @@ case $cmd in
   sync)
     init_dir; git -C "$dir" add -A
     git -C "$dir" diff --cached --quiet || git -C "$dir" commit -q -m "lessons: $(date +%Y-%m-%d) sync"
-    if git -C "$dir" remote | grep -q .; then git -C "$dir" pull -q --rebase && git -C "$dir" push -q; else echo "lessons: no git remote in $dir: add one (git -C $dir remote add origin <url>) to sync between machines" >&2; fi
+    if r=$(git -C "$dir" remote | head -1) && [ -n "$r" ]; then
+      # First sync on this machine: no upstream yet. Take what the remote has (lessons are separate files, so a
+      # history of its own replays cleanly on top), then push and track it.
+      if git -C "$dir" rev-parse -q --verify '@{u}' >/dev/null 2>&1; then git -C "$dir" pull -q --rebase
+      else git -C "$dir" fetch -q "$r"; b=$(git -C "$dir" symbolic-ref --short HEAD)
+        ! git -C "$dir" rev-parse -q --verify "$r/$b" >/dev/null || git -C "$dir" rebase -q "$r/$b"; fi
+      git -C "$dir" push -q -u "$r" HEAD
+    else echo "lessons: no git remote in $dir: add one (git -C $dir remote add origin <url>) to sync between machines" >&2; fi
     index; echo "lessons: synced $(ls "$dir"/*.md 2>/dev/null | wc -l | tr -d ' ') lessons" ;;
   gate) exec "$(dirname "$0")/../hooks/gate.sh" "$@" ;;
   *) usage ;;
