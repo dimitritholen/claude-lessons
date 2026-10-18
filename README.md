@@ -63,6 +63,10 @@ Or move a bundle: `lessons export lessons.tgz` here, `lessons import lessons.tgz
   files takes over; nothing else changes.
 - **Recall is bounded.** A `UserPromptSubmit` hook adds at most three matching lessons to a prompt, and nothing when
   none match, so context does not grow with the number of lessons you keep.
+- **Stack-aware.** Search reads the repo's stack from its marker files (`package.json` → node/javascript/typescript,
+  `pyproject.toml` or `requirements.txt` → python, `go.mod`, `Cargo.toml`, `pom.xml`, `*.csproj`, `Gemfile`,
+  `composer.json`, `Package.swift`) and leaves out lessons tagged with another stack. A lesson with no stack tag is for
+  every project; outside a repo nothing is filtered. `--stack a,b` overrides, `--stack any` turns it off.
 - **A lesson seen again** bumps its hit count instead of filing a copy; frequent lessons rank first in `lessons list`.
 
 ## Commands
@@ -70,7 +74,7 @@ Or move a bundle: `lessons export lessons.tgz` here, `lessons import lessons.tgz
 | Command | What it does |
 |---|---|
 | `lessons add "<title>" "<rule>" [--why ..] [--tags a,b] [--source ..]` | file a lesson, or count one more hit for an existing one |
-| `lessons search "<words>" [--limit N]` | the best matches (3 by default) |
+| `lessons search "<words>" [--limit N] [--stack a,b\|any]` | the best matches for this repo's stack (3 by default) |
 | `lessons list` / `lessons show <slug>` | all lessons by hits / one in full |
 | `lessons export [file.tgz]` / `lessons import <file.tgz\|folder>` | move lessons between machines |
 | `lessons sync` | commit, pull and push `~/.lessons`, then reindex |

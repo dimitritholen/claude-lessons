@@ -29,6 +29,11 @@ lessons add "<title: the trap, in the words a later search would use>" "<the rul
   --why "<what went wrong and how the rule prevents it, two lines at most>" --tags node,cli --source "<repo or task>"
 ```
 
+Tag the stack (`node`, `javascript`, `typescript`, `python`, `go`, `rust`, `java`, `kotlin`, `dotnet`, `csharp`,
+`ruby`, `php`, `swift`) only when the trap belongs to it, like EPIPE on `process.stdout`; leave it off when it holds
+anywhere, like a backtracking regex. Search reads the stack from the repo's marker files (`package.json`,
+`pyproject.toml`, `go.mod`, ...) and never shows a lesson tagged for another stack.
+
 The CLI path is in the session context (SessionStart). `lessons search "<words>"` shows what exists; `lessons list`
 ranks all by hits.
 

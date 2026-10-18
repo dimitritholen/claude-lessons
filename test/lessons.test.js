@@ -120,3 +120,20 @@ test('gate init writes a starter file with the stack test command, and never ove
   assert.match(fs.readFileSync(path.join(repo, '.claude/lessons-gate'), 'utf8'), /^npm test --silent$/m);
   const again = init(); assert.equal(again.status, 1); assert.match(again.stderr, /exists already/);
 });
+
+test('search keeps a lesson tagged with another stack out: detected from the repo, --stack overrides, --stack any keeps all', () => {
+  const dir = path.join(tmp(), '.lessons'), env = { LESSONS_DIR: dir, LESSONS_TASQX: 'none' };
+  run(['add', 'Spreading a large array into Math.max overflows the stack', 'Use a loop over large arrays', '--tags', 'javascript,perf'], env);
+  run(['add', 'Mutable default argument shared across calls of a large function', 'Default to None, build the list inside', '--tags', 'python'], env);
+  run(['add', 'Quadratic scan over a large input', 'Keep the scan over large input linear', '--tags', 'perf,parsing'], env);
+  const titles = (out) => out.split('\n').filter(Boolean).map((l) => l.slice(2, 12)).sort();
+  const node = tmp(); fs.writeFileSync(path.join(node, 'package.json'), '{}');
+  const py = tmp(); fs.writeFileSync(path.join(py, 'pyproject.toml'), '');
+  const q = ['search', 'large array input function stack', '--limit', '5'];
+  assert.deepEqual(titles(run(q, env, { cwd: node }).stdout), ['Quadratic ', 'Spreading '], 'node repo: the JS lesson and the general one');
+  assert.deepEqual(titles(run(q, env, { cwd: py }).stdout), ['Mutable de', 'Quadratic '], 'python repo: never the JS lesson');
+  assert.deepEqual(titles(run(q, env, { cwd: tmp() }).stdout).length, 3, 'no repo markers: every lesson');
+  assert.deepEqual(titles(run([...q, '--stack', 'python'], env, { cwd: node }).stdout), ['Mutable de', 'Quadratic ']);
+  assert.equal(titles(run([...q, '--stack', 'any'], env, { cwd: py }).stdout).length, 3);
+  assert.deepEqual(titles(run(['search', 'large array input function stack', '--limit', '1'], env, { cwd: py }).stdout).length, 1, 'the limit counts kept lessons only');
+});

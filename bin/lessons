@@ -8,7 +8,7 @@ tq=${LESSONS_TASQX:-tasqx}                      # LESSONS_TASQX=none forces the 
 has_tq() { [ "$tq" != none ] && command -v "$tq" >/dev/null 2>&1; }
 usage() { cat >&2 <<'EOF'
 usage: lessons add "<title>" "<rule>" [--why "<text>"] [--tags a,b] [--source <where>]
-       lessons search "<text>" [--limit N]      (3 by default; --min S, similarity 0-1, with tasqx)
+       lessons search "<text>" [--limit N] [--stack a,b|any]   (3 by default, for this repo's stack; --min S with tasqx)
        lessons list | show <slug> | reindex
        lessons export [<file.tgz>] | import <file.tgz|folder> | sync
        lessons gate [init]                      (run or set up this repo's done gate)
@@ -21,6 +21,23 @@ slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | s
 index() { ! has_tq || ! ls "$dir"/*.md >/dev/null 2>&1 || (cd "$dir" && "$tq" memory import . >/dev/null 2>&1) || echo "lessons: tasqx import failed; the files are saved" >&2; }
 field() { sed -n "s/^$2: *//p" "$1" | head -1; }
 rule() { awk 'NR > 1 && NF { print; exit }' "$1"; }
+# A lesson tagged with a stack (node, python, ...) is for projects on that stack; one with no stack tag is for any project.
+# The project's stacks come from marker files at the repo root (or here), so a Python repo is never told about Math.max.
+stacks=' node javascript typescript python go rust java kotlin dotnet csharp ruby php swift '
+detect() { r=$(git rev-parse --show-toplevel 2>/dev/null || pwd); s=''
+  [ ! -f "$r/package.json" ] || s="$s node javascript typescript"
+  [ ! -f "$r/pyproject.toml" ] && [ ! -f "$r/requirements.txt" ] && [ ! -f "$r/setup.py" ] || s="$s python"
+  [ ! -f "$r/go.mod" ] || s="$s go"
+  [ ! -f "$r/Cargo.toml" ] || s="$s rust"
+  [ ! -f "$r/pom.xml" ] && ! ls "$r"/build.gradle* >/dev/null 2>&1 || s="$s java kotlin"
+  ! ls "$r"/*.csproj "$r"/*.sln >/dev/null 2>&1 || s="$s dotnet csharp"
+  [ ! -f "$r/Gemfile" ] || s="$s ruby"
+  [ ! -f "$r/composer.json" ] || s="$s php"
+  [ ! -f "$r/Package.swift" ] || s="$s swift"
+  echo "$s"; }
+fits() { [ -n "$want" ] || return 0; other=0
+  for w in $(field "$1" tags | tr ',' ' '); do case $stacks in (*" $w "*) case " $want " in (*" $w "*) return 0 ;; esac; other=1 ;; esac; done
+  [ "$other" = 0 ]; }
 
 cmd=${1:-}; [ $# -eq 0 ] || shift
 case $cmd in
@@ -47,22 +64,25 @@ case $cmd in
     index ;;
   search)
     [ $# -ge 1 ] || usage
-    q=$(printf '%s' "$1" | tr '\n' ' ' | cut -c1-500); shift; lim=3 min=${LESSONS_MIN:-0.35}
-    while [ $# -gt 0 ]; do case $1 in --limit) lim=$2; shift 2 ;; --min) min=$2; shift 2 ;; *) usage ;; esac; done
+    q=$(printf '%s' "$1" | tr '\n' ' ' | cut -c1-500); shift; lim=3 min=${LESSONS_MIN:-0.35} want=-
+    while [ $# -gt 0 ]; do case $1 in --limit) lim=$2; shift 2 ;; --min) min=$2; shift 2 ;;
+      --stack) want=$(printf '%s' "$2" | tr ',' ' '); shift 2 ;; *) usage ;; esac; done
+    case $want in (-) want=$(detect) ;; (any) want='' ;; esac
     [ -d "$dir" ] || exit 0
     pre=$(basename "$dir")/
     if has_tq; then
       files=$("$tq" memory search "$q" --json --scope docs --limit 25 --min-similarity "$min" 2>/dev/null |
-        jq -r --arg p "$pre" '.hits[]? | .source // empty | select(startswith($p)) | ltrimstr($p)' 2>/dev/null | head -n "$lim") || files=''
+        jq -r --arg p "$pre" '.hits[]? | .source // empty | select(startswith($p)) | ltrimstr($p)' 2>/dev/null) || files=''
     else
       # Keyword fallback: rank files by how many distinct query words (3+ letters) they contain; at least two must match.
       files=$(printf '%s\n' "$q" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '\n' | awk 'length >= 3' | sort -u > "${TMPDIR:-/tmp}/lessons.q.$$"
         for f in "$dir"/*.md; do [ -f "$f" ] || continue
           c=$(tr '[:upper:]' '[:lower:]' < "$f" | tr -cs 'a-z0-9' '\n' | sort -u | comm -12 - "${TMPDIR:-/tmp}/lessons.q.$$" | wc -l | tr -d ' ')
-          [ "$c" -lt 2 ] || printf '%s %s\n' "$c" "$(basename "$f")"; done | sort -rn | head -n "$lim" | cut -d' ' -f2-
+          [ "$c" -lt 2 ] || printf '%s %s\n' "$c" "$(basename "$f")"; done | sort -rn | cut -d' ' -f2-
         rm -f "${TMPDIR:-/tmp}/lessons.q.$$")
     fi
-    for f in $files; do [ -f "$dir/$f" ] && printf -- '- %s: %s\n' "$(head -1 "$dir/$f" | sed 's/^# *//')" "$(rule "$dir/$f")"; done ;;
+    n=0; for f in $files; do [ "$n" -lt "$lim" ] || break; [ -f "$dir/$f" ] && fits "$dir/$f" || continue
+      printf -- '- %s: %s\n' "$(head -1 "$dir/$f" | sed 's/^# *//')" "$(rule "$dir/$f")"; n=$((n + 1)); done ;;
   list)
     [ -d "$dir" ] || exit 0
     for f in "$dir"/*.md; do [ -f "$f" ] && printf '%s\t%s\t%s\n' "$(field "$f" hits)" "$(basename "$f" .md)" "$(head -1 "$f" | sed 's/^# *//')"; done | sort -t"$(printf '\t')" -k1,1rn ;;
