@@ -70,15 +70,18 @@ case $cmd in
     case $want in (-) want=$(detect) ;; (any) want='' ;; esac
     [ -d "$dir" ] || exit 0
     pre=$(basename "$dir")/
-    if has_tq; then
-      files=$("$tq" memory search "$q" --json --scope docs --limit 25 --min-similarity "$min" 2>/dev/null |
-        jq -r --arg p "$pre" '.hits[]? | .source // empty | select(startswith($p)) | ltrimstr($p)' 2>/dev/null) || files=''
+    # The store holds every project's docs, so a one-word query can push lessons past a small limit; --min bounds the list.
+    # `--` keeps a prompt that starts with a dash (a markdown list) from being read as an option.
+    if has_tq && out=$("$tq" memory search --json --scope docs --limit 1000 --min-similarity "$min" -- "$q" 2>/dev/null); then
+      files=$(printf '%s' "$out" | jq -r --arg p "$pre" '.hits[]? | .source // empty | select(startswith($p)) | ltrimstr($p)' 2>/dev/null) || files=''
     else
-      # Keyword fallback: rank files by how many distinct query words (3+ letters) they contain; at least two must match.
+      # Keyword fallback (no tasqx, or it failed): rank files by how many distinct query words (3+ letters) they contain;
+      # at least two must match, or the one word a one-word query has.
       files=$(printf '%s\n' "$q" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '\n' | awk 'length >= 3' | sort -u > "${TMPDIR:-/tmp}/lessons.q.$$"
-        for f in "$dir"/*.md; do [ -f "$f" ] || continue
+        need=$(wc -l < "${TMPDIR:-/tmp}/lessons.q.$$" | tr -d ' '); [ "$need" -le 2 ] || need=2
+        for f in "$dir"/*.md; do [ -f "$f" ] && [ "$need" -gt 0 ] || continue
           c=$(tr '[:upper:]' '[:lower:]' < "$f" | tr -cs 'a-z0-9' '\n' | sort -u | comm -12 - "${TMPDIR:-/tmp}/lessons.q.$$" | wc -l | tr -d ' ')
-          [ "$c" -lt 2 ] || printf '%s %s\n' "$c" "$(basename "$f")"; done | sort -rn | cut -d' ' -f2-
+          [ "$c" -lt "$need" ] || printf '%s %s\n' "$c" "$(basename "$f")"; done | sort -rn | cut -d' ' -f2-
         rm -f "${TMPDIR:-/tmp}/lessons.q.$$")
     fi
     n=0; for f in $files; do [ "$n" -lt "$lim" ] || break; [ -f "$dir/$f" ] && fits "$dir/$f" || continue

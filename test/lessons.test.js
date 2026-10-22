@@ -7,11 +7,13 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 
 const root = path.join(__dirname, '..');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lessons-test-'));
-// A tasqx stand-in: logs its arguments; `memory search` answers with the lesson files named in $STUB_HITS.
+// A tasqx stand-in: logs its arguments; `memory search` answers with the lesson files named in $STUB_HITS, or fails
+// when $STUB_FAIL is set.
 function stub() {
   const bin = tmp(), log = path.join(bin, 'calls');
   fs.writeFileSync(path.join(bin, 'tasqx'), `#!/bin/sh
 printf '%s\\n' "$*" >> "${log}"
+[ -z "$STUB_FAIL" ] || exit 1
 case "$1 $2" in "memory search") printf '{"hits":[%s]}' "$STUB_HITS" ;; esac
 `, { mode: 0o755 });
   return { tasqx: path.join(bin, 'tasqx'), calls: () => { try { return fs.readFileSync(log, 'utf8'); } catch (e) { return ''; } } };
@@ -42,7 +44,20 @@ test('search without tasqx ranks lessons by shared words; with tasqx it reads th
     STUB_HITS: '{"source":"task:#9"},{"source":".lessons/regex-with-nested-quantifiers-backtracks-exponentially.md"}' };
   assert.equal(run(['search', 'link text regex hangs', '--limit', '1'], env).stdout,
     '- Regex with nested quantifiers backtracks exponentially: Avoid nested quantifiers on untrusted text; test 30 repeats under 100 ms\n');
-  assert.match(s.calls(), /^memory search link text regex hangs --json --scope docs --limit 25 --min-similarity 0.35$/m);
+  assert.match(s.calls(), /^memory search --json --scope docs --limit 1000 --min-similarity 0.35 -- link text regex hangs$/m);
+});
+
+test('search finds a lesson by one word, survives a failing tasqx, and passes a dash-led prompt as the query', () => {
+  const dir = path.join(tmp(), '.lessons'), none = { LESSONS_DIR: dir, LESSONS_TASQX: 'none' };
+  run(['add', 'Tests pass but do not prove the code', 'Mutate each new branch once', '--tags', 'testing'], none);
+  const want = '- Tests pass but do not prove the code: Mutate each new branch once\n';
+  assert.equal(run(['search', 'mutate'], none).stdout, want, 'a one-word query needs one matching word');
+  assert.equal(run(['search', 'mutate unrelated'], none).stdout, '', 'two or more words still need two');
+  const s = stub();
+  assert.equal(run(['search', 'mutate branch'], { LESSONS_DIR: dir, LESSONS_TASQX: s.tasqx, STUB_FAIL: '1' }).stdout, want,
+    'tasqx failing: the keyword search takes over');
+  run(['search', '- fix the flaky test'], { LESSONS_DIR: dir, LESSONS_TASQX: s.tasqx, STUB_HITS: '' });
+  assert.match(s.calls(), /^memory search .* -- - fix the flaky test$/m);
 });
 
 test('add indexes the folder in tasqx from inside it, so every file keys as .lessons/<file> on any machine', () => {
