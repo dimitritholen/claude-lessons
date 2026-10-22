@@ -41,8 +41,9 @@ last=$(cat "$st" 2>/dev/null || true)
 n=0; case $last in "$fp fail "*) n=${last##* } ;; esac
 [ "$n" -lt 3 ] || exit 0                                                     # blocked 3 times for this change: let it end
 out=$(mktemp)
+# Each check gets no stdin: one that reads it would swallow the lines after it, and those checks would never run.
 grep -v '^[[:space:]]*\(#\|$\)' "$cfg" | while IFS= read -r c; do
-  (cd "$root" && sh -c "$c") > "$out" 2>&1 || { echo "$c" > "$out.cmd"; exit 1; }
+  (cd "$root" && sh -c "$c" < /dev/null) > "$out" 2>&1 || { echo "$c" > "$out.cmd"; exit 1; }
 done
 if [ -f "$out.cmd" ]; then
   echo "$fp fail $((n + 1))" > "$st"

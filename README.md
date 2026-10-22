@@ -92,7 +92,8 @@ what gets recalled.
 ## Between machines
 
 - **Git (recommended):** give `~/.lessons` a private remote once (`git -C ~/.lessons remote add origin <url>`), then
-  `lessons sync` on each machine: commit, pull, push, reindex.
+  `lessons sync` on each machine: commit, pull, push, reindex. A lesson both machines changed is merged the way
+  import merges it, so sync never stops on a conflict.
 - **A bundle:** `lessons export lessons.tgz` on one machine, `lessons import lessons.tgz` on the other. A lesson both
   have keeps the higher hit count and every place either saw it.
 - After restoring the folder by hand, `lessons reindex` rebuilds the tasqx index.

@@ -152,3 +152,67 @@ test('search keeps a lesson tagged with another stack out: detected from the rep
   assert.equal(titles(run([...q, '--stack', 'any'], env, { cwd: py }).stdout).length, 3);
   assert.deepEqual(titles(run(['search', 'large array input function stack', '--limit', '1'], env, { cwd: py }).stdout).length, 1, 'the limit counts kept lessons only');
 });
+
+test('add: a source is matched whole, accents are dropped from the slug, a title with no letter is refused, the rule is one line', () => {
+  const dir = path.join(tmp(), '.lessons'), env = { LESSONS_DIR: dir, LESSONS_TASQX: 'none' };
+  run(['add', 'Same lesson', 'rule', '--source', 'swarm/linkq'], env); run(['add', 'Same lesson', 'rule', '--source', 'swarm'], env);
+  assert.equal(fs.readFileSync(path.join(dir, 'same-lesson.md'), 'utf8').match(/^seen: /gm).length, 2, 'swarm is not swarm/linkq');
+  assert.match(run(['add', 'Ünïcödé çà', 'line one\nline two'], env).stdout, /added unicode-ca$/m);
+  assert.match(fs.readFileSync(path.join(dir, 'unicode-ca.md'), 'utf8'), /^# Ünïcödé çà\n\nline one line two\n/);
+  const r = run(['add', '中文', 'rule'], env); assert.equal(r.status, 2); assert.match(r.stderr, /needs a letter or digit/);
+  for (const a of [['add', 't', 'r', '--tags'], ['search', 'q', '--limit']]) assert.match(run(a, env).stderr, /^usage:/, 'an option without its value: ' + a.join(' '));
+});
+
+test('show names a missing lesson and refuses a path; list and import read a broken hits count as 0', () => {
+  const dir = path.join(tmp(), '.lessons'), env = { LESSONS_DIR: dir, LESSONS_TASQX: 'none' };
+  run(['add', 'Kept', 'rule'], env);
+  assert.match(run(['show', 'nope'], env).stderr, /no lesson nope/);
+  for (const a of [['show'], ['show', '../kept']]) assert.equal(run(a, env).status, 2, a.join(' '));
+  const src = tmp(); fs.writeFileSync(path.join(src, 'kept.md'), '# Kept\n\nrule\n\nhits: lots\nseen: 2026-01-01 elsewhere\n');
+  const r = run(['import', src], env); assert.equal(r.stderr, ''); assert.match(fs.readFileSync(path.join(dir, 'kept.md'), 'utf8'), /hits: 1\n[\s\S]*seen: 2026-01-01 elsewhere/);
+  fs.writeFileSync(path.join(dir, 'kept.md'), '# Kept\n\nrule\n\nhits: lots\n');
+  assert.equal(run(['list'], env).stdout, '0\tkept\tKept\n');
+});
+
+test('a lesson whose file name has a space is found, exported and imported', () => {
+  const dir = path.join(tmp(), '.lessons'), env = { LESSONS_DIR: dir, LESSONS_TASQX: 'none' }, src = tmp(), cwd = tmp();
+  fs.writeFileSync(path.join(src, 'spaced lesson.md'), '# Spaced lesson\n\nspaced rule here\n\nhits: 1\n');
+  run(['import', src], env);
+  assert.equal(run(['search', 'spaced rule'], env).stdout, '- Spaced lesson: spaced rule here\n');
+  assert.match(run(['export', 'out.tgz'], env, { cwd }).stdout, /exported 1 lessons to .*out\.tgz/, 'a relative path is the caller\'s');
+  assert.ok(fs.existsSync(path.join(cwd, 'out.tgz')));
+  assert.match(run(['export', path.join(cwd, 'x.tgz')], { LESSONS_DIR: path.join(tmp(), 'empty'), LESSONS_TASQX: 'none' }).stderr, /nothing to export/);
+});
+
+test('sync merges a lesson both machines changed, as import does, and leaves no rebase behind', () => {
+  const t = tmp(), remote = path.join(t, 'remote.git'); execFileSync('git', ['init', '-q', '--bare', remote]);
+  const a = path.join(t, 'a/.lessons'), b = path.join(t, 'b/.lessons');
+  const A = { LESSONS_DIR: a, LESSONS_TASQX: 'none', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const B = Object.assign({}, A, { LESSONS_DIR: b });
+  run(['add', 'Shared', 'rule'], A);
+  for (const d of [a]) { execFileSync('git', ['-C', d, 'remote', 'add', 'origin', remote]); }
+  run(['sync'], A); run(['add', 'Only B', 'rule'], B); execFileSync('git', ['-C', b, 'remote', 'add', 'origin', remote]); run(['sync'], B);
+  run(['add', 'Shared', 'r', '--source', 'x'], A); run(['add', 'Shared', 'r', '--source', 'x2'], A); run(['sync'], A);
+  run(['add', 'Shared', 'r', '--source', 'y'], B);
+  const r = run(['sync'], B); assert.equal(r.status, 0, r.stderr);
+  const text = fs.readFileSync(path.join(b, 'shared.md'), 'utf8');
+  assert.doesNotMatch(text, /<<<<<<<|>>>>>>>/); assert.match(text, /hits: 3/);
+  for (const w of ['x', 'x2', 'y']) assert.match(text, new RegExp('^seen: \\S+ ' + w + '$', 'm'));
+  assert.match(execFileSync('git', ['-C', b, 'status', '-sb'], { encoding: 'utf8' }), /^## main\.\.\.origin\/main\n$/, 'clean, on main, pushed');
+});
+
+test('install and gate work through the installed link, and installing from the link never links it to itself', () => {
+  const to = path.join(tmp(), 'bin'); run(['install', to]);
+  const link = path.join(to, 'lessons');
+  assert.equal(spawnSync(link, ['install', to], { encoding: 'utf8' }).status, 0);
+  assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(root, 'bin/lessons')));
+  const repo = tmp(); execFileSync('git', ['init', '-q', repo]);
+  const g = spawnSync(link, ['gate', 'init'], { cwd: repo, encoding: 'utf8' }); assert.equal(g.status, 0, g.stderr);
+});
+
+test('a gate check that reads stdin cannot swallow the checks after it', () => {
+  const repo = tmp(); execFileSync('git', ['init', '-q', repo]); fs.writeFileSync(path.join(repo, 'a.txt'), '1');
+  fs.mkdirSync(path.join(repo, '.claude')); fs.writeFileSync(path.join(repo, '.claude/lessons-gate'), 'cat > /dev/null\nexit 4\n');
+  const out = spawnSync('sh', [path.join(root, 'hooks/gate.sh')], { input: JSON.stringify({ cwd: repo }), encoding: 'utf8' }).stdout;
+  assert.match(JSON.parse(out).reason, /`exit 4`/);
+});

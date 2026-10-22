@@ -3,6 +3,9 @@
 # folder you can sync anywhere) and indexed in tasqx memory for search by meaning. Without tasqx, a keyword search over
 # the files takes over. One file per lesson: a `# title`, the rule in one line, an optional why, then tags/hits/seen.
 set -e
+# Where this script really is, through any symlink `lessons install` made, so install and gate find the plugin.
+self=$0; while [ -L "$self" ]; do l=$(readlink "$self"); case $l in /*) self=$l ;; *) self=$(dirname "$self")/$l ;; esac; done
+here=$(cd "$(dirname "$self")" && pwd -P)
 dir=${LESSONS_DIR:-$HOME/.lessons}
 tq=${LESSONS_TASQX:-tasqx}                      # LESSONS_TASQX=none forces the file fallback
 has_tq() { [ "$tq" != none ] && command -v "$tq" >/dev/null 2>&1; }
@@ -16,10 +19,27 @@ usage: lessons add "<title>" "<rule>" [--why "<text>"] [--tags a,b] [--source <w
 EOF
 exit 2; }
 init_dir() { [ -d "$dir/.git" ] || { mkdir -p "$dir"; git -C "$dir" init -q -b main 2>/dev/null || git -C "$dir" init -q; }; }
-slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//' | cut -c1-60 | sed 's/-*$//'; }
+# Accents are dropped (Ünïcode -> unicode); a title with no letter or digit left is refused by add.
+slug() { printf '%s' "$1" | { perl -CS -MUnicode::Normalize -pe '$_ = NFD($_); s/\pM//g' 2>/dev/null || cat; } | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//' | cut -c1-60 | sed 's/-*$//'; }
 # Index the folder in tasqx. Run from inside it, so every file's key is <folder name>/<file> on any machine.
 index() { ! has_tq || ! ls "$dir"/*.md >/dev/null 2>&1 || (cd "$dir" && "$tq" memory import . >/dev/null 2>&1) || echo "lessons: tasqx import failed; the files are saved" >&2; }
 field() { sed -n "s/^$2: *//p" "$1" | head -1; }
+num() { h=$(field "$1" hits); case $h in (''|*[!0-9]*) echo 0 ;; (*) echo "$h" ;; esac; }
+# Merge lesson $1 into the copy at $2: keep the one with more hits, and every place either has seen it.
+merge() { k=$(mktemp); cp "$2" "$k"; [ "$(num "$1")" -le "$(num "$2")" ] || cp "$1" "$2"
+  cat "$1" "$k" | grep '^seen: ' | while IFS= read -r l; do grep -qxF -- "$l" "$2" || echo "$l" >> "$2"; done; rm -f "$k"; }
+# A sync rebase that stopped on lessons both machines changed: merge each one as import does, and carry on.
+rebasing() { (cd "$dir" && [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]); }
+resolve() { rebasing || { echo "lessons: sync could not pull from $1" >&2; exit 1; }
+  while [ -n "$(git -C "$dir" diff --name-only --diff-filter=U)" ]; do
+    git -C "$dir" diff --name-only --diff-filter=U | while IFS= read -r f; do u=$(mktemp)
+      if ! git -C "$dir" show ":3:$f" > "$u" 2>/dev/null; then git -C "$dir" show ":2:$f" > "$dir/$f"
+      elif git -C "$dir" show ":2:$f" > "$dir/$f" 2>/dev/null; then merge "$u" "$dir/$f"
+      else cp "$u" "$dir/$f"; fi
+      rm -f "$u"; git -C "$dir" add -- "$f"; done
+    GIT_EDITOR=true git -C "$dir" rebase --continue >/dev/null 2>&1 || true
+  done
+  ! rebasing || { git -C "$dir" rebase --abort; echo "lessons: sync stopped on a conflict it cannot merge; nothing was lost" >&2; exit 1; }; }
 rule() { awk 'NR > 1 && NF { print; exit }' "$1"; }
 # A lesson tagged with a stack (node, python, ...) is for projects on that stack; one with no stack tag is for any project.
 # The project's stacks come from marker files at the repo root (or here), so a Python repo is never told about Math.max.
@@ -44,15 +64,16 @@ case $cmd in
   add)
     [ $# -ge 2 ] || usage
     title=$1 text=$2 why='' tags='' src=''; shift 2
-    while [ $# -gt 0 ]; do case $1 in
+    while [ $# -gt 0 ]; do [ $# -ge 2 ] || usage; case $1 in
       --why) why=$2; shift 2 ;; --tags) tags=$2; shift 2 ;; --source) src=$2; shift 2 ;; *) usage ;; esac; done
-    s=$(slug "$title"); [ -n "$s" ] || usage
+    text=$(printf '%s' "$text" | tr -s '\n' ' ' | sed 's/ *$//')      # the rule is one line
+    s=$(slug "$title"); [ -n "$s" ] || { echo "lessons: the title needs a letter or digit (a-z, 0-9)" >&2; exit 2; }
     init_dir; f=$dir/$s.md; today=$(date +%Y-%m-%d)
     if [ -f "$f" ]; then
       # Seen again: one more hit, never a second copy.
-      h=$(field "$f" hits); n=$(( ${h:-0} + 1 ))
+      n=$(( $(num "$f") + 1 ))
       sed "s/^hits: .*/hits: $n/" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-      [ -z "$src" ] || grep -qF " $src" "$f" || printf 'seen: %s %s\n' "$today" "$src" >> "$f"
+      [ -z "$src" ] || sed -n 's/^seen: [^ ]* //p' "$f" | grep -qxF -- "$src" || printf 'seen: %s %s\n' "$today" "$src" >> "$f"
       echo "lessons: seen again ($n hits): $s"
     else
       { printf '# %s\n\n%s\n' "$title" "$text"
@@ -65,7 +86,7 @@ case $cmd in
   search)
     [ $# -ge 1 ] || usage
     q=$(printf '%s' "$1" | tr '\n' ' ' | cut -c1-500); shift; lim=3 min=${LESSONS_MIN:-0.35} want=-
-    while [ $# -gt 0 ]; do case $1 in --limit) lim=$2; shift 2 ;; --min) min=$2; shift 2 ;;
+    while [ $# -gt 0 ]; do [ $# -ge 2 ] || usage; case $1 in --limit) lim=$2; shift 2 ;; --min) min=$2; shift 2 ;;
       --stack) want=$(printf '%s' "$2" | tr ',' ' '); shift 2 ;; *) usage ;; esac; done
     case $want in (-) want=$(detect) ;; (any) want='' ;; esac
     [ -d "$dir" ] || exit 0
@@ -84,30 +105,29 @@ case $cmd in
           [ "$c" -lt "$need" ] || printf '%s %s\n' "$c" "$(basename "$f")"; done | sort -rn | cut -d' ' -f2-
         rm -f "${TMPDIR:-/tmp}/lessons.q.$$")
     fi
-    n=0; for f in $files; do [ "$n" -lt "$lim" ] || break; [ -f "$dir/$f" ] && fits "$dir/$f" || continue
-      printf -- '- %s: %s\n' "$(head -1 "$dir/$f" | sed 's/^# *//')" "$(rule "$dir/$f")"; n=$((n + 1)); done ;;
+    # One name per line: an imported lesson's file name can hold a space.
+    printf '%s\n' "$files" | { n=0; while IFS= read -r f; do [ "$n" -lt "$lim" ] || break; [ -n "$f" ] && [ -f "$dir/$f" ] && fits "$dir/$f" || continue
+      printf -- '- %s: %s\n' "$(head -1 "$dir/$f" | sed 's/^# *//')" "$(rule "$dir/$f")"; n=$((n + 1)); done; } ;;
   list)
     [ -d "$dir" ] || exit 0
-    for f in "$dir"/*.md; do [ -f "$f" ] && printf '%s\t%s\t%s\n' "$(field "$f" hits)" "$(basename "$f" .md)" "$(head -1 "$f" | sed 's/^# *//')"; done | sort -t"$(printf '\t')" -k1,1rn ;;
-  show) [ -n "${1:-}" ] && cat "$dir/$1.md" ;;
+    for f in "$dir"/*.md; do [ -f "$f" ] && printf '%s\t%s\t%s\n' "$(num "$f")" "$(basename "$f" .md)" "$(head -1 "$f" | sed 's/^# *//')"; done | sort -t"$(printf '\t')" -k1,1rn ;;
+  show)
+    case ${1:-} in (''|*/*) usage ;; esac
+    [ -f "$dir/$1.md" ] || { echo "lessons: no lesson $1 (lessons list names them)" >&2; exit 1; }
+    cat "$dir/$1.md" ;;
   reindex) index; echo "lessons: indexed $(ls "$dir"/*.md 2>/dev/null | wc -l | tr -d ' ') lessons" ;;
   export)
-    out=${1:-lessons-$(date +%Y%m%d).tgz}
-    [ -d "$dir" ] || { echo "lessons: nothing to export ($dir does not exist)" >&2; exit 1; }
-    tar czf "$out" -C "$dir" $(cd "$dir" && ls *.md 2>/dev/null) && echo "lessons: exported $(tar tzf "$out" | wc -l | tr -d ' ') lessons to $out" ;;
+    out=${1:-lessons-$(date +%Y%m%d).tgz}; case $out in /*) ;; *) out=$PWD/$out ;; esac
+    ls "$dir"/*.md >/dev/null 2>&1 || { echo "lessons: nothing to export (no lessons in $dir)" >&2; exit 1; }
+    (cd "$dir" && tar czf "$out" -- *.md) && echo "lessons: exported $(tar tzf "$out" | wc -l | tr -d ' ') lessons to $out" ;;
   import)
     [ -n "${1:-}" ] && [ -e "$1" ] || usage
     t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
     if [ -d "$1" ]; then cp "$1"/*.md "$t"/ 2>/dev/null || true; else tar xzf "$1" -C "$t"; fi
     init_dir; new=0 kept=0
     for f in "$t"/*.md; do [ -f "$f" ] || continue; d=$dir/$(basename "$f")
-      # A lesson both machines have: keep the one with more hits, and every place either has seen it.
       if [ ! -f "$d" ]; then cp "$f" "$d"; new=$((new + 1))
-      else
-        hi=$(field "$f" hits) hm=$(field "$d" hits); cp "$d" "$t/.mine"
-        [ "${hi:-0}" -le "${hm:-0}" ] || cp "$f" "$d"
-        cat "$f" "$t/.mine" | grep '^seen: ' | while IFS= read -r l; do grep -qxF "$l" "$d" || echo "$l" >> "$d"; done
-        rm -f "$t/.mine"; kept=$((kept + 1)); fi
+      else merge "$f" "$d"; kept=$((kept + 1)); fi
     done
     index; echo "lessons: imported $new new, merged $kept existing" ;;
   sync)
@@ -116,17 +136,17 @@ case $cmd in
     if r=$(git -C "$dir" remote | head -1) && [ -n "$r" ]; then
       # First sync on this machine: no upstream yet. Take what the remote has (lessons are separate files, so a
       # history of its own replays cleanly on top), then push and track it.
-      if git -C "$dir" rev-parse -q --verify '@{u}' >/dev/null 2>&1; then git -C "$dir" pull -q --rebase
+      if git -C "$dir" rev-parse -q --verify '@{u}' >/dev/null 2>&1; then git -C "$dir" pull -q --rebase >/dev/null 2>&1 || resolve "$r"
       else git -C "$dir" fetch -q "$r"; b=$(git -C "$dir" symbolic-ref --short HEAD)
-        ! git -C "$dir" rev-parse -q --verify "$r/$b" >/dev/null || git -C "$dir" rebase -q "$r/$b"; fi
+        ! git -C "$dir" rev-parse -q --verify "$r/$b" >/dev/null || git -C "$dir" rebase -q "$r/$b" >/dev/null 2>&1 || resolve "$r"; fi
       git -C "$dir" push -q -u "$r" HEAD
     else echo "lessons: no git remote in $dir: add one (git -C $dir remote add origin <url>) to sync between machines" >&2; fi
     index; echo "lessons: synced $(ls "$dir"/*.md 2>/dev/null | wc -l | tr -d ' ') lessons" ;;
   install)
     # Put this CLI on your PATH: a symlink in ~/.local/bin (or the folder you name), so `lessons` works in any shell.
-    to=${1:-$HOME/.local/bin}; self=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
+    to=${1:-$HOME/.local/bin}; self=$here/$(basename "$self")
     mkdir -p "$to" && ln -sf "$self" "$to/lessons" && echo "lessons: linked $to/lessons -> $self"
     case ":$PATH:" in (*":$to:"*) ;; (*) echo "lessons: $to is not on your PATH yet: add  export PATH=\"$to:\$PATH\"  to ~/.zshrc (or ~/.bashrc), then open a new shell" ;; esac ;;
-  gate) exec "$(dirname "$0")/../hooks/gate.sh" "$@" ;;
+  gate) exec "$here/../hooks/gate.sh" "$@" ;;
   *) usage ;;
 esac
