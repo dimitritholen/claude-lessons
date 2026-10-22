@@ -91,9 +91,11 @@ case $cmd in
     case $want in (-) want=$(detect) ;; (any) want='' ;; esac
     [ -d "$dir" ] || exit 0
     pre=$(basename "$dir")/
-    # The store holds every project's docs, so a one-word query can push lessons past a small limit; --min bounds the list.
+    # --source-prefix keeps the search to this folder's lessons. A tasqx without it (before D240) searches every project's
+    # docs, where a one-word query can push lessons past a small limit, so that one over-fetches; --min bounds the list.
     # `--` keeps a prompt that starts with a dash (a markdown list) from being read as an option.
-    if has_tq && out=$("$tq" memory search --json --scope docs --limit 1000 --min-similarity "$min" -- "$q" 2>/dev/null); then
+    if has_tq && { out=$("$tq" memory search --json --scope docs --source-prefix "$pre" --limit 50 --min-similarity "$min" -- "$q" 2>/dev/null) ||
+      out=$("$tq" memory search --json --scope docs --limit 1000 --min-similarity "$min" -- "$q" 2>/dev/null); }; then
       files=$(printf '%s' "$out" | jq -r --arg p "$pre" '.hits[]? | .source // empty | select(startswith($p)) | ltrimstr($p)' 2>/dev/null) || files=''
     else
       # Keyword fallback (no tasqx, or it failed): rank files by how many distinct query words (3+ letters) they contain;

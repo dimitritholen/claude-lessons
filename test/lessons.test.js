@@ -8,12 +8,13 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const root = path.join(__dirname, '..');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lessons-test-'));
 // A tasqx stand-in: logs its arguments; `memory search` answers with the lesson files named in $STUB_HITS, or fails
-// when $STUB_FAIL is set.
+// when $STUB_FAIL is set. $STUB_OLD makes it a tasqx from before --source-prefix, which refuses that flag.
 function stub() {
   const bin = tmp(), log = path.join(bin, 'calls');
   fs.writeFileSync(path.join(bin, 'tasqx'), `#!/bin/sh
 printf '%s\\n' "$*" >> "${log}"
 [ -z "$STUB_FAIL" ] || exit 1
+case " $* " in *" --source-prefix "*) [ -z "$STUB_OLD" ] || exit 2 ;; esac
 case "$1 $2" in "memory search") printf '{"hits":[%s]}' "$STUB_HITS" ;; esac
 `, { mode: 0o755 });
   return { tasqx: path.join(bin, 'tasqx'), calls: () => { try { return fs.readFileSync(log, 'utf8'); } catch (e) { return ''; } } };
@@ -44,7 +45,12 @@ test('search without tasqx ranks lessons by shared words; with tasqx it reads th
     STUB_HITS: '{"source":"task:#9"},{"source":".lessons/regex-with-nested-quantifiers-backtracks-exponentially.md"}' };
   assert.equal(run(['search', 'link text regex hangs', '--limit', '1'], env).stdout,
     '- Regex with nested quantifiers backtracks exponentially: Avoid nested quantifiers on untrusted text; test 30 repeats under 100 ms\n');
-  assert.match(s.calls(), /^memory search --json --scope docs --limit 1000 --min-similarity 0.35 -- link text regex hangs$/m);
+  assert.match(s.calls(), /^memory search --json --scope docs --source-prefix \.lessons\/ --limit 50 --min-similarity 0.35 -- link text regex hangs$/m);
+  assert.doesNotMatch(s.calls(), /--limit 1000/, 'a tasqx with --source-prefix is asked once');
+  const old = stub(), oenv = Object.assign({}, env, { LESSONS_TASQX: old.tasqx, STUB_OLD: '1' });
+  assert.match(run(['search', 'link text regex hangs', '--limit', '1'], oenv).stdout, /^- Regex with nested quantifiers/);
+  assert.match(old.calls(), /^memory search --json --scope docs --limit 1000 --min-similarity 0.35 -- link text regex hangs$/m,
+    'a tasqx from before D240: the over-fetch');
 });
 
 test('search finds a lesson by one word, survives a failing tasqx, and passes a dash-led prompt as the query', () => {
