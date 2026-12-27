@@ -1,3 +1,5 @@
+> **Archived.** Built in October 2026 as a Claude Code plugin that files short lessons once and recalls them in any project on any machine, with an optional check before a turn may end. No longer maintained.
+
 # claude-lessons
 
 A Claude Code plugin that makes learnings travel: short, general lessons from earlier work (a runtime trap, a
